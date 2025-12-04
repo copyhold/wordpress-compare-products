@@ -1,0 +1,514 @@
+<script src="https://unpkg.com/papaparse@latest/papaparse.min.js"></script>
+<script>
+  jQuery(document).ready(function ($) {
+    const apiBase = "/wp-json/wp/v2";
+    let postsData = [];
+    let selectedProducts = [];
+
+    function updateProductsDropdown() {
+      $(
+        "#comparison #addProductToCompare, #comparison #productsInCategory",
+      ).remove();
+      if (postsData.length === 0) return;
+      $selectProducts = `<select id=productsInCategory>
+				<option value="">
+				לבחור מוצר
+				</option>
+			${postsData.map((post) => `<option ${selectedProducts.includes(post.id) ? "disabled" : ""} value=${post.id}>${post.title}</option>`)}</select>`;
+      const addProductButton = `<button ${selectedProducts.length>3 ? 'disabled' : ''} id=addProductToCompare type=button>הוסף להשוואה</button>`;
+      const noMoreProductsAdd = selectedProducts.length > 3 ? "<p class=noMoreProductsAdd>לא ניתן להוסיף יותר מ-4 מוצרים להשוואה</p>" : '';
+      $("#comparison").append($selectProducts, addProductButton, noMoreProductsAdd);
+    }
+
+    $("body").on("click", ".removeFromCompare", function (elm) {
+      const id = parseInt(elm.target.value, 10);
+      const s = new Set(selectedProducts);
+      s.delete(id);
+      selectedProducts = Array.from(s);
+      updateProductsDropdown();
+      buildComparisonTable();
+    });
+    $("body").on("click", "#addProductToCompare", function () {
+      const id = $("#productsInCategory").val();
+      if (!id) return;
+      selectedProducts.push(parseInt(id, 10));
+      updateProductsDropdown();
+      buildComparisonTable();
+    });
+
+    // ---------------------------
+    // 1. Load top-level categories
+    // ---------------------------
+    function loadCategories() {
+      document.body.classList.add("loading");
+      $.getJSON(
+        `${apiBase}/categories?parent=0&&exclude=1&per_page=100`,
+        function (cats) {
+          const $select = $(`
+          <select id="categorySelect">
+            <option value="">לבחור קטגורייה</option>
+          </select>
+        `);
+
+          cats.forEach((cat) => {
+            $select.append(`<option value="${cat.id}">${cat.name}</option>`);
+          });
+
+          $("#comparison").append($select);
+
+          document.body.classList.remove("loading");
+
+          $select.on("change", function () {
+            const parentId = $(this).val();
+            updateProductsDropdown();
+
+            // remove UI from previous selection
+            $("#subcategorySelect").remove();
+            $("#products").remove();
+            $("#comparisonTable").remove();
+            selectedProducts = [];
+
+            if (parentId) {
+              loadSubcategoriesOrFallback(parentId);
+            }
+          });
+        },
+      );
+    }
+
+    function loadProductsFromPostList(posts) {
+      const $list = $('<div id="products"></div>');
+      const fetchPromises = [];
+
+      document.body.classList.add("loading");
+      posts.forEach((post) => {
+        const acf = post.acf || {};
+        const csvUrl = acf["מפרט_טכני"];
+        if (!csvUrl) return;
+
+        const imageObj = acf["תמונת_מוצר"];
+        const imageUrl = imageObj?.sizes?.medium || "";
+
+        const product = {
+          id: post.id,
+          title: post.title.rendered,
+          url: post.link,
+          csvUrl: csvUrl,
+          properties: {},
+          imageUrl,
+        };
+
+        const fetchCsv = $.get(csvUrl).then((csvText) => {
+          const result = Papa.parse(csvText, {
+            header: false,
+            skipEmptyLines: true,
+          });
+
+          result.data.forEach((row) => {
+            if (row.length < 1) return;
+            const key = cleanCsvValue(row[0]);
+            const val = row.length > 1 ? cleanCsvValue(row[1]) : "";
+            if (key) product.properties[key] = val;
+          });
+        });
+
+        fetchPromises.push(fetchCsv);
+        postsData.push(product);
+      });
+
+      $.when.apply($, fetchPromises).then(() => {
+        if (postsData.length === 0) {
+          document.body.classList.add("no-products");
+        } else {
+          document.body.classList.remove("no-products");
+        }
+        updateProductsDropdown();
+        document.body.classList.remove("loading");
+      });
+    }
+    function loadProductsFromSingleCategory(categoryId) {
+      $("#products").remove();
+      $("#comparisonTable").remove();
+      postsData = [];
+      selectedProducts = [];
+
+      const params = new URLSearchParams({
+        categories: categoryId,
+        per_page: 100,
+        _fields: "slug,acf.תמונת_מוצר,acf.מפרט_טכני,id,title,link",
+        acf_format: "standard",
+        _embed: "1",
+      });
+
+      const url = `${apiBase}/posts?${params.toString()}`;
+
+      document.body.classList.add("loading");
+      $.getJSON(url, function (posts) {
+        loadProductsFromPostList(posts);
+        document.body.classList.remove("loading");
+      });
+    }
+
+    function loadSubcategoriesOrFallback(parentId) {
+      // Fetch subcategories
+      document.body.classList.add("loading");
+      $.getJSON(
+        `${apiBase}/categories?parent=${parentId}&per_page=100&hide_empty=1`,
+        function (subs) {
+          if (!subs || subs.length === 0) {
+            // No subcategories → load products from the parent
+            loadProductsFromSingleCategory(parentId);
+            return;
+          }
+
+          const $subSelect = $(`
+                <select id="subcategorySelect">
+                    <option value="">לבחור תת-קטגוריה</option>
+                </select>
+            `);
+
+          subs.forEach((obj) => {
+            $subSelect.append(`<option value="${obj.id}">${obj.name}</option>`);
+          });
+
+          $("#comparison").append($subSelect);
+          document.body.classList.remove("loading");
+
+          // When subcategory selected → fetch only that category
+          $subSelect.on("change", function () {
+            const subId = $(this).val();
+
+            $("#products").remove();
+            $("#comparisonTable").empty();
+            selectedProducts = [];
+
+            if (subId) {
+              loadProductsFromSingleCategory(subId);
+            }
+          });
+        },
+      );
+    }
+    // --------------------------------------------------------------
+    // 2. Recursively fetch subcategories
+    // --------------------------------------------------------------
+    function getSubcategoriesRecursive(parentId) {
+      return $.getJSON(
+        `${apiBase}/categories?parent=${parentId}&per_page=100`,
+      ).then((subcats) => {
+        let ids = [parentId];
+        let promises = [];
+
+        subcats.forEach((sc) => {
+          let p = getSubcategoriesRecursive(sc.id).then((moreIds) => {
+            ids = ids.concat(moreIds);
+          });
+          promises.push(p);
+        });
+
+        return $.when.apply($, promises).then(() => ids);
+      });
+    }
+
+    // --------------------------------------------------------------
+    // 3. Load posts from category + subcategories
+    // --------------------------------------------------------------
+    function loadAllPostsFromCategoryTree(rootCategoryId) {
+      $("#products").remove();
+      $("#comparisonTable").remove();
+      postsData = [];
+      selectedProducts = [];
+
+      document.body.classList.add("loading");
+      getSubcategoriesRecursive(rootCategoryId).then((allCatIds) => {
+        const params = new URLSearchParams({
+          categories: allCatIds.join(","),
+          per_page: 100,
+          _fields: "slug,acf.תמונת_מוצר,acf.מפרט_טכני,id,title,link",
+          acf_format: "standard",
+          _embed: "1",
+        });
+
+        const url = `${apiBase}/posts?${params.toString()}`;
+
+        $.getJSON(url, function (posts) {
+          const $list = $('<div id="products"></div>');
+          const fetchPromises = [];
+
+          posts.forEach((post) => {
+            const acf = post.acf || {};
+            const csvUrl = acf["מפרט_טכני"];
+            if (!csvUrl) return;
+
+            const imageObj = acf["תמונת_מוצר"];
+            const imageUrl = imageObj?.sizes?.medium || "";
+
+            const product = {
+              id: post.id,
+              title: post.title.rendered,
+              url: post.link,
+              csvUrl: csvUrl,
+              properties: {},
+              imageUrl,
+            };
+
+            // ---- CSV parsing with PapaParse ----
+            const fetchCsv = $.get(csvUrl).then((csvText) => {
+              const result = Papa.parse(csvText, {
+                header: false,
+                skipEmptyLines: true,
+              });
+
+              // Build properties object
+              result.data.forEach((row) => {
+                if (row.length < 1) return;
+                const key = cleanCsvValue(row[0]);
+                const val = row.length > 1 ? cleanCsvValue(row[1]) : "";
+                if (key) product.properties[key] = val;
+              });
+            });
+
+            fetchPromises.push(fetchCsv);
+            postsData.push(product);
+          });
+
+          $.when.apply($, fetchPromises).then(() => {
+            postsData.forEach((product) => {
+              const $cb = $(`
+                <label>
+                                  <img src="${product.imageUrl}" />
+                                  <span> ${product.title}</span>
+                  <input type="checkbox" value="${product.id}" />
+                </label>
+              `);
+
+              $cb.find("input").on("change", function () {
+                if (this.checked) {
+                  if (selectedProducts.length >= 4) {
+                    alert("You can compare up to 4 products.");
+                    this.checked = false;
+                  } else {
+                    selectedProducts.push(product.id);
+                  }
+                } else {
+                  selectedProducts = selectedProducts.filter(
+                    (id) => id !== product.id,
+                  );
+                }
+
+                buildComparisonTable();
+              });
+
+              $list.append($cb);
+            });
+
+            document.body.classList.remove("loading");
+            $("#comparison").append($list);
+          });
+        });
+      });
+    }
+
+    // --------------------------------------------------------------
+    // 4. Helper for cleaning CSV values
+    // --------------------------------------------------------------
+    function cleanCsvValue(str) {
+      if (!str) return "";
+      str = String(str).trim();
+
+      // Remove wrapping quotes
+      if (
+        (str.startsWith('"') && str.endsWith('"')) ||
+        (str.startsWith("'") && str.endsWith("'"))
+      ) {
+        str = str.substring(1, str.length - 1).trim();
+      }
+
+      // Convert weird spaces
+      return str.replace(/\u00A0/g, " ").normalize("NFC");
+    }
+
+    // --------------------------------------------------------------
+    // 5. Build comparison table (with unique properties)
+    // --------------------------------------------------------------
+    function buildComparisonTable() {
+      $("#comparisonTableContainer").remove();
+
+      if (selectedProducts.length === 0) return;
+
+      const selectedData = postsData.filter((p) =>
+        selectedProducts.includes(p.id),
+      );
+
+      const $table = $('<div id=comparisonTableContainer><table id="comparisonTable" border="1"></table></div>');
+
+      // ----- Header -----
+      const $header = $("<tr><th></th></tr>");
+      selectedData.forEach((product) => {
+        $header.append(
+          `<th><button class=removeFromCompare value=${product.id}>
+					הסר מוצר
+					</button><a href="${product.url}" target="_blank"><img src="${product.imageUrl}" /><span>${product.title}</span></a></th>`,
+        );
+      });
+      $table.find('table').append($header);
+
+      // ----- Collect unique properties -----
+      const allProps = new Set();
+      selectedData.forEach((p) => {
+				Object.keys(p.properties).forEach((key) => key.length > 2 && allProps.add(key));
+      });
+
+      // ----- Build table rows -----
+      allProps.forEach((prop) => {
+        const $row = $(`<tr><td>${prop}</td></tr>`);
+        selectedData.forEach((product) => {
+          $row.append(`<td>${product.properties[prop] || ""}</td>`);
+        });
+        $table.find('table').append($row);
+      });
+
+      $("#comparison").append($table);
+    }
+
+    // Start
+    document
+      .querySelector("#comparison")
+      .insertAdjacentHTML("afterBegin", "<div id=loadingAnimation></div>");
+    loadCategories();
+  });
+</script>
+<style>
+  #products {
+    flex: 1 0 100%;
+    display: flex;
+    justify-content: center;
+    gap: 1em;
+    label {
+      cursor: pointer;
+      padding: 5px;
+      display: flex;
+      flex-direction: column;
+      text-align: center;
+      justify-content: flex-start;
+      border-radius: 8px;
+      font-weight: 500;
+      img {
+        width: 120px;
+        height: 120px;
+        object-fit: contain;
+      }
+      input {
+        display: none;
+      }
+
+      &:has(input:checked) {
+        border: 1px solid #999;
+      }
+    }
+  }
+  #addProductToCompare {
+      background: var( --e-global-color-accent );
+      color: white;
+      font-weight: 700;
+      border: none;
+      &[disabled] {
+         pointer-events: none;
+         cursor: not-allowed;
+         filter:opacity(0.5) saturate(0.5);
+      }
+  }
+    #comparisonTableContainer {
+    	width: 100%;
+    	overflow: auto;
+    }
+  #comparisonTable {
+    .removeFromCompare {
+      font-size: 13px;
+      padding: 0.1em 0.5em;
+        background: lightgray;
+        color: #000;
+        border-color: #999;
+    }
+    td, th {
+        min-width: 7em;
+    }
+    tr td:first-child {
+      font-size: 18px;
+      font-weight: 700;
+      position: sticky;
+      right: 0;
+      background-color: #ffffff;
+    }
+	tr:nth-of-type(2n) {
+		background-color: #edf4fe;
+		td:first-child {
+			background-color: #edf4fe;
+		}
+	}
+    th a {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5em;
+      align-items: center;
+      color: var( --e-global-color-primary );
+    }
+    th img {
+      width: 150px;
+      height: 150px;
+      object-fit: contain;
+    }
+  }
+  #comparison {
+    display: flex;
+    gap: 1em;
+    flex-wrap: wrap;
+    flex-direction: row;
+    select {
+      flex: 1 1 40%;
+    }
+  }
+
+  #empty-category-text {
+    display: none;
+  }
+  body.no-products #empty-category-text {
+    display: block;
+  }
+  #loadingAnimation {
+    display: none;
+  }
+  body.loading #loadingAnimation {
+    display: block;
+  }
+  #loadingAnimation {
+    height: 4px;
+    --c: no-repeat linear-gradient(#6100ee 0 0);
+    background: var(--c), var(--c), #d7b8fc;
+    background-size: 60% 100%;
+    animation: l16 3s infinite;
+    flex: 1 0 100%;
+  }
+  .noMoreProductsAdd {
+    font-size: 15px;
+    font-weight: 700;
+    flex: 1 0 100%;
+  }
+  @keyframes l16 {
+    0% {
+      background-position:
+        -150% 0,
+        -150% 0;
+    }
+    66% {
+      background-position:
+        250% 0,
+        -150% 0;
+    }
+    100% {
+      background-position:
+        250% 0,
+        250% 0;
+    }
+  }
+</style>
