@@ -6,18 +6,30 @@
     let selectedProducts = [];
 
     function updateProductsDropdown() {
-      $(
-        "#comparison #addProductToCompare, #comparison #productsInCategory",
-      ).remove();
       if (postsData.length === 0) return;
+      $("#productsInCategory").empty().append(`
+		<option value="">לבחור מוצר</option>
+`);
+
       $selectProducts = `<select id=productsInCategory>
 				<option value="">
 				לבחור מוצר
 				</option>
 			${postsData.map((post) => `<option ${selectedProducts.includes(post.id) ? "disabled" : ""} value=${post.id}>${post.title}</option>`)}</select>`;
-      const addProductButton = `<button ${selectedProducts.length>3 ? 'disabled' : ''} id=addProductToCompare type=button>הוסף להשוואה</button>`;
-      const noMoreProductsAdd = selectedProducts.length > 3 ? "<p class=noMoreProductsAdd>לא ניתן להוסיף יותר מ-4 מוצרים להשוואה</p>" : '';
-      $("#comparison").append($selectProducts, addProductButton, noMoreProductsAdd);
+      const addProductButton = `<button ${selectedProducts.length > 3 ? "disabled" : ""} id=addProductToCompare type=button>הוסף להשוואה</button>`;
+      $("#productsInCategory").html(`
+<option value="">לבחור מוצר</option>
+		${postsData
+      .map(
+        (post) =>
+          `<option value="${post.id}"
+						${selectedProducts.includes(post.id) ? "disabled" : ""}>
+						${post.title}
+				</option>`,
+      )
+      .join("")}
+`);
+      $("#addProductToCompare").prop("disabled", selectedProducts.length >= 4);
     }
 
     $("body").on("click", ".removeFromCompare", function (elm) {
@@ -44,28 +56,25 @@
       $.getJSON(
         `${apiBase}/categories?parent=0&&exclude=1&per_page=100`,
         function (cats) {
-          const $select = $(`
-          <select id="categorySelect">
-            <option value="">לבחור קטגורייה</option>
-          </select>
-        `);
+          $("#categorySelect").empty().append(`
+		<option value="">לבחור קטגורייה</option>
+`);
 
           cats.forEach((cat) => {
-            $select.append(`<option value="${cat.id}">${cat.name}</option>`);
+            $("#categorySelect").append(
+              `<option value="${cat.id}">${cat.name}</option>`,
+            );
           });
-
-          $("#comparison").append($select);
 
           document.body.classList.remove("loading");
 
-          $select.on("change", function () {
+          $("#categorySelect").on("change", function () {
             const parentId = $(this).val();
             updateProductsDropdown();
 
             // remove UI from previous selection
-            $("#subcategorySelect").remove();
-            $("#products").remove();
-            $("#comparisonTable").remove();
+            // $("#products").remove();
+            $("#subcategorySelect,#productsInCategory").empty();
             selectedProducts = [];
 
             if (parentId) {
@@ -161,17 +170,35 @@
             return;
           }
 
-          const $subSelect = $(`
-                <select id="subcategorySelect">
-                    <option value="">לבחור תת-קטגוריה</option>
-                </select>
-            `);
+          $("#subcategorySelect").empty().append(`
+		<option value="">לבחור תת-קטגוריה</option>
+`);
 
           subs.forEach((obj) => {
-            $subSelect.append(`<option value="${obj.id}">${obj.name}</option>`);
+            $("#subcategorySelect").append(
+              `<option value="${obj.id}">${obj.name}</option>`,
+            );
           });
 
-          $("#comparison").append($subSelect);
+          // always listen to change
+          $("#subcategorySelect")
+            .off("change")
+            .on("change", function () {
+              const subId = $(this).val();
+
+              $("#productsInCategory").empty();
+              $("#comparisonTable").remove();
+              postsData = [];
+              selectedProducts = [];
+
+              if (subId) {
+                loadProductsFromSingleCategory(subId);
+              } else {
+                // fallback to parent category if subcategory cleared
+                const parentId = $("#categorySelect").val();
+                if (parentId) loadProductsFromSingleCategory(parentId);
+              }
+            });
           document.body.classList.remove("loading");
 
           // When subcategory selected → fetch only that category
@@ -275,12 +302,12 @@
           $.when.apply($, fetchPromises).then(() => {
             postsData.forEach((product) => {
               const $cb = $(`
-                <label>
-                                  <img src="${product.imageUrl}" />
-                                  <span> ${product.title}</span>
-                  <input type="checkbox" value="${product.id}" />
-                </label>
-              `);
+								<label>
+																	<img src="${product.imageUrl}" />
+																	<span> ${product.title}</span>
+									<input type="checkbox" value="${product.id}" />
+								</label>
+							`);
 
               $cb.find("input").on("change", function () {
                 if (this.checked) {
@@ -340,7 +367,9 @@
         selectedProducts.includes(p.id),
       );
 
-      const $table = $('<div id=comparisonTableContainer><table id="comparisonTable" border="1"></table></div>');
+      const $table = $(
+        '<div id=comparisonTableContainer><table id="comparisonTable" border="1"></table></div>',
+      );
 
       // ----- Header -----
       const $header = $("<tr><th></th></tr>");
@@ -351,12 +380,14 @@
 					</button><a href="${product.url}" target="_blank"><img src="${product.imageUrl}" /><span>${product.title}</span></a></th>`,
         );
       });
-      $table.find('table').append($header);
+      $table.find("table").append($header);
 
       // ----- Collect unique properties -----
       const allProps = new Set();
       selectedData.forEach((p) => {
-				Object.keys(p.properties).forEach((key) => key.length > 2 && allProps.add(key));
+        Object.keys(p.properties).forEach(
+          (key) => key.length > 2 && allProps.add(key),
+        );
       });
 
       // ----- Build table rows -----
@@ -365,16 +396,35 @@
         selectedData.forEach((product) => {
           $row.append(`<td>${product.properties[prop] || ""}</td>`);
         });
-        $table.find('table').append($row);
+        $table.find("table").append($row);
       });
 
       $("#comparison").append($table);
     }
 
     // Start
-    document
-      .querySelector("#comparison")
-      .insertAdjacentHTML("afterBegin", "<div id=loadingAnimation></div>");
+    document.querySelector("#comparison").insertAdjacentHTML(
+      "afterBegin",
+      `
+			<div id=controls>
+				<div id="loadingAnimation"></div>
+
+				<select id="categorySelect">
+						<option value="">לבחור קטגורייה</option>
+				</select>
+
+				<select id="subcategorySelect">
+						<option value="">לבחור תת-קטגוריה</option>
+				</select>
+
+				<select id="productsInCategory">
+						<option value="">לבחור מוצר</option>
+				</select>
+
+				<button id="addProductToCompare" type="button">הוסף להשוואה</button>
+				<p class=noMoreProductsAdd>לא ניתן להוסיף יותר מ-4 מוצרים להשוואה</p>
+			</div>`,
+    );
     loadCategories();
   });
 </script>
@@ -408,30 +458,31 @@
     }
   }
   #addProductToCompare {
-      background: var( --e-global-color-accent );
-      color: white;
-      font-weight: 700;
-      border: none;
-      &[disabled] {
-         pointer-events: none;
-         cursor: not-allowed;
-         filter:opacity(0.5) saturate(0.5);
-      }
-  }
-    #comparisonTableContainer {
-    	width: 100%;
-    	overflow: auto;
+    background: var(--e-global-color-accent);
+    color: white;
+    font-weight: 700;
+    border: none;
+    &[disabled] {
+      pointer-events: none;
+      cursor: not-allowed;
+      filter: opacity(0.5) saturate(0.5);
     }
+  }
+  #comparisonTableContainer {
+    width: 100%;
+    overflow: auto;
+  }
   #comparisonTable {
     .removeFromCompare {
       font-size: 13px;
       padding: 0.1em 0.5em;
-        background: lightgray;
-        color: #000;
-        border-color: #999;
+      background: lightgray;
+      color: #000;
+      border-color: #999;
     }
-    td, th {
-        min-width: 7em;
+    td,
+    th {
+      min-width: 7em;
     }
     tr td:first-child {
       font-size: 18px;
@@ -440,18 +491,18 @@
       right: 0;
       background-color: #ffffff;
     }
-	tr:nth-of-type(2n) {
-		background-color: #edf4fe;
-		td:first-child {
-			background-color: #edf4fe;
-		}
-	}
+    tr:nth-of-type(2n) {
+      background-color: #edf4fe;
+      td:first-child {
+        background-color: #edf4fe;
+      }
+    }
     th a {
       display: flex;
       flex-direction: column;
       gap: 0.5em;
       align-items: center;
-      color: var( --e-global-color-primary );
+      color: var(--e-global-color-primary);
     }
     th img {
       width: 150px;
@@ -462,8 +513,8 @@
   #comparison {
     display: flex;
     gap: 1em;
-    flex-wrap: wrap;
     flex-direction: row;
+    flex-wrap: wrap;
     select {
       flex: 1 1 40%;
     }
@@ -481,18 +532,30 @@
   body.loading #loadingAnimation {
     display: block;
   }
+  #controls {
+    display: flex;
+    margin: auto;
+    flex-direction: column;
+    align-items: stretch;
+    max-width: 30em;
+    flex-grow: 1;
+    gap: 0.7em;
+  }
   #loadingAnimation {
     height: 4px;
     --c: no-repeat linear-gradient(#6100ee 0 0);
     background: var(--c), var(--c), #d7b8fc;
     background-size: 60% 100%;
     animation: l16 3s infinite;
-    flex: 1 0 100%;
   }
   .noMoreProductsAdd {
     font-size: 15px;
     font-weight: 700;
     flex: 1 0 100%;
+    display: none;
+  }
+  button[disabled] + .noMoreProductsAdd {
+    display: block;
   }
   @keyframes l16 {
     0% {
