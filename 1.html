@@ -7,9 +7,9 @@
 
     function updateProductsDropdown() {
       if (postsData.length === 0) return;
-      $("#productsInCategory").empty().append(`
-		<option value="">לבחור מוצר</option>
-`);
+      $("#productsInCategory")
+        .empty()
+        .append(` <option value="">בחר מוצרים (מינימום 2)</option> `);
 
       $selectProducts = `<select id=productsInCategory>
 				<option value="">
@@ -18,7 +18,7 @@
 			${postsData.map((post) => `<option ${selectedProducts.includes(post.id) ? "disabled" : ""} value=${post.id}>${post.title}</option>`)}</select>`;
       const addProductButton = `<button ${selectedProducts.length > 3 ? "disabled" : ""} id=addProductToCompare type=button>הוסף להשוואה</button>`;
       $("#productsInCategory").html(`
-<option value="">לבחור מוצר</option>
+<option value="">בחר מוצרים (מינימום 2)</option>
 		${postsData
       .map(
         (post) =>
@@ -57,7 +57,7 @@
         `${apiBase}/categories?parent=0&&exclude=1&per_page=100`,
         function (cats) {
           $("#categorySelect").empty().append(`
-		<option value="">לבחור קטגורייה</option>
+		<option value="">בחר קטגוריה</option>
 `);
 
           cats.forEach((cat) => {
@@ -170,9 +170,9 @@
             return;
           }
 
-          $("#subcategorySelect").empty().append(`
-		<option value="">לבחור תת-קטגוריה</option>
-`);
+          $("#subcategorySelect")
+            .empty()
+            .append(`<option value="">בחר תת-קטגוריה</option>`);
 
           subs.forEach((obj) => {
             $("#subcategorySelect").append(
@@ -410,15 +410,15 @@
 				<div id="loadingAnimation"></div>
 
 				<select id="categorySelect">
-						<option value="">לבחור קטגורייה</option>
+						<option value="">בחר קטגוריה</option>
 				</select>
 
 				<select id="subcategorySelect">
-						<option value="">לבחור תת-קטגוריה</option>
+						<option value="">בחר תת-קטגוריה</option>
 				</select>
 
 				<select id="productsInCategory">
-						<option value="">לבחור מוצר</option>
+						<option value="">בחר מוצרים (מינימום 2)</option>
 				</select>
 
 				<button id="addProductToCompare" type="button">הוסף להשוואה</button>
@@ -473,6 +473,8 @@
     overflow: auto;
   }
   #comparisonTable {
+    width: unset;
+    margin: auto;
     .removeFromCompare {
       font-size: 13px;
       padding: 0.1em 0.5em;
@@ -482,10 +484,13 @@
     }
     td,
     th {
-      min-width: 7em;
+      min-width: 6em;
+      font-size: 18px;
+      text-align: center;
+      padding: 5px;
     }
     tr td:first-child {
-      font-size: 18px;
+      text-align: unset;
       font-weight: 700;
       position: sticky;
       right: 0;
@@ -499,6 +504,7 @@
     }
     th a {
       display: flex;
+      font-size: 20px;
       flex-direction: column;
       gap: 0.5em;
       align-items: center;
